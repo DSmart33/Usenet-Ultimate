@@ -95,6 +95,7 @@ export class UsenetSearcher {
 
   async search(query: string, category?: string, paginationOverride?: { enabled: boolean; maxPages: number }): Promise<NZBSearchResult[]> {
     try {
+      query = query?.replace(/&/g, 'and');
       const { url: effectiveUrl, extraParams, isZyclops } = this.getEffectiveEndpoint();
 
       const params: any = {
