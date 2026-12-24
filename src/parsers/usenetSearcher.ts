@@ -211,16 +211,19 @@ export class UsenetSearcher {
     }
   }
 
-  async searchMovie(imdbId: string, title: string, year?: string, country?: string, externalId?: { idParam: string; idValue: string }, searchMethod?: string, additionalTitles?: string[], titleYear?: string): Promise<NZBSearchResult[]> {
+  async searchMovie(imdbId: string, title: string, year?: string, country?: string, externalId?: { idParam: string; idValue: string }, searchMethod?: string, additionalTitles?: string[], titleYear?: string, fallbackCategories?: string): Promise<NZBSearchResult[]> {
     try {
       const methods = this.indexer.movieSearchMethod;
       const method = searchMethod || (Array.isArray(methods) ? methods[0] : methods) || 'imdb';
 
       // Text-based search
       if (method === 'text') {
-        slog(`🔍 Movie text search for: ${title} ${year || ''}`);
+        slog(`🔍 Movie text search for: ${title} ${year || ''}${fallbackCategories ? ` (categories ${fallbackCategories})` : ''}`);
         const query = stripDiacritics(year ? `${title} ${year}` : title);
-        const results = await this.search(query, '2000'); // Category 2000 = Movies
+        // Category 2000 = Movies. fallbackCategories (see resolveMovieFallbackCategories)
+        // widens the zero-result fallback to TV and Other, where indexers often file
+        // PPV/sporting events. Adult (6000) is never requested.
+        const results = await this.search(query, fallbackCategories ?? '2000');
         const before = results.length;
         const filtered = results.filter(r => isTextSearchMatch(title, r.title, year, country, additionalTitles, titleYear));
         if (before !== filtered.length) {
@@ -799,4 +802,20 @@ export class UsenetSearcher {
     const arrays = await Promise.all(packTasks);
     return arrays.flat();
   }
+}
+
+/** Default category list for the movie category fallback: Movies, TV, Other. */
+export const DEFAULT_MOVIE_FALLBACK_CATEGORIES = '2000,5000,7000';
+
+/**
+ * Normalise SearchConfig.movieFallbackCategories into a Newznab `cat` value.
+ * Keeps only 4-digit IDs, drops duplicates, and always drops Adult (6xxx) so a
+ * same-named adult title can never be requested. Falls back to the default when
+ * the setting is unset or contains nothing usable.
+ */
+export function resolveMovieFallbackCategories(raw?: string): string {
+  const ids = [...new Set(
+    (raw ?? '').split(',').map(s => s.trim()).filter(s => /^\d{4}$/.test(s) && !s.startsWith('6'))
+  )];
+  return ids.length > 0 ? ids.join(',') : DEFAULT_MOVIE_FALLBACK_CATEGORIES;
 }
