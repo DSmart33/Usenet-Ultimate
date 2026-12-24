@@ -676,6 +676,15 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
     skipBytes = 0,
     usePipe = false,
   ): Promise<void> {
+    // Client already gone (cancelled before we got here): a 'close' listener
+    // registered now would never fire, so bail out instead of draining upstream.
+    if (req.destroyed || res.destroyed || res.writableEnded) {
+      upstream.destroy();
+      const gone = new Error('Client disconnected') as NodeJS.ErrnoException;
+      gone.code = 'ERR_STREAM_PREMATURE_CLOSE';
+      return Promise.reject(gone);
+    }
+
     const stageBytes = usePipe ? getPipeBufferBytes() : Math.max(1, Math.floor(getStreamBufferBytes() / 2));
     const buffer = new PassThrough({ highWaterMark: stageBytes });
 
@@ -693,6 +702,7 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
         buffer.removeAllListeners();
         res.removeListener('drain', onResDrain);
         req.removeListener('close', onClientGone);
+        res.removeListener('close', onClientGone);
         if (err) reject(err); else resolve();
       };
 
@@ -763,6 +773,9 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
       buffer.on('error', onBufferError);
       res.on('drain', onResDrain);
       req.on('close', onClientGone);
+      // Also watch the response side: the connection can drop without req
+      // 'close' being the event that reaches us first.
+      res.on('close', onClientGone);
     });
   }
 
@@ -809,6 +822,10 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
         try {
           upstream = await fetchUpstream(targetUrl, headers, useHttps);
           currentUpstream = upstream;
+          // The client may have cancelled while we waited on upstream headers.
+          // req 'close' already fired, so a listener added later never would —
+          // without this the response is drained to EOF into a dead socket.
+          if (aborted || req.destroyed || res.destroyed) { upstream.destroy(); return; }
           break;
         } catch (err: any) {
           if (aborted) return;
@@ -837,7 +854,7 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
         try {
           upstream = await fetchUpstream(redirectTarget, redirectHeaders, redirectTarget.protocol === 'https:');
           currentUpstream = upstream;
-          if (aborted) { upstream.destroy(); return; }
+          if (aborted || req.destroyed || res.destroyed) { upstream.destroy(); return; }
         } catch (err: any) {
           console.error(`\u274C WebDAV proxy redirect failed: ${err.message}`);
           if (!res.headersSent) res.status(502).send('WebDAV proxy error');
@@ -925,6 +942,15 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
       res.socket?.setNoDelay(true);
       res.writeHead(status, fwdHeaders);
 
+      // HEAD (Express routes it through this GET handler): headers only. Node
+      // discards a HEAD response body, so with no backpressure the whole file
+      // would otherwise be pulled from upstream at full speed until EOF.
+      if (req.method === 'HEAD') {
+        upstream.destroy();
+        if (!res.writableFinished) res.end();
+        return;
+      }
+
       // Phase 2: Stream with transparent mid-stream reconnect
       let bytesSent = 0;
       // usePipe resolved at function entry — in-flight streams keep their
@@ -953,7 +979,7 @@ export function createNzbdavStreamRoutes(deps: NzbdavDeps): Router {
         try {
           newUpstream = await fetchUpstream(targetUrl, { ...baseHeaders, Range: rangeStr }, useHttps);
           currentUpstream = newUpstream;
-          if (aborted) { newUpstream.destroy(); return; }
+          if (aborted || req.destroyed || res.destroyed) { newUpstream.destroy(); return; }
         } catch {
           continue;
         }
