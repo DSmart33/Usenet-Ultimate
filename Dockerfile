@@ -5,7 +5,7 @@
 ARG VERSION=dev
 
 # Stage 1: Build the React UI
-FROM node:20-alpine AS ui-builder
+FROM node:24-alpine AS ui-builder
 WORKDIR /app/ui
 COPY ui/package.json ui/package-lock.json* ./
 RUN npm ci
@@ -13,7 +13,7 @@ COPY ui/ .
 RUN npm run build
 
 # Stage 2: Build the backend TypeScript
-FROM node:20-alpine AS backend-builder
+FROM node:24-alpine AS backend-builder
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci
@@ -22,7 +22,7 @@ COPY src/ ./src/
 RUN npm run build
 
 # Stage 3: Production runtime
-FROM node:20-alpine AS runtime
+FROM node:24-alpine AS runtime
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Usenet Ultimate"
 LABEL org.opencontainers.image.description="Modern Usenet streaming addon for Stremio"
