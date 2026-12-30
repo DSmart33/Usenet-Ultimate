@@ -33,7 +33,7 @@
     "node-cache": "^5.1.2",
     "stremio-addon-sdk": "^1.6.10",
     "uuid": "^13.0.0",
-    "webdav": "^5.8.0",
+    "webdav": "^5.12.1",
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
@@ -46,5 +46,16 @@
     "@types/xml2js": "^0.4.14",
     "tsx": "^4.7.0",
     "typescript": "^5.3.3"
+  },
+  "overrides": {
+    "router": {
+      "path-to-regexp": "0.1.13"
+    },
+    "webdav": {
+      "minimatch": "^11.0.25"
+    },
+    "external-editor": {
+      "tmp": "^0.2.7"
+    }
   }
 }
