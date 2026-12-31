@@ -6,7 +6,7 @@
  */
 
 import { config } from '../config/index.js';
-import { UsenetSearcher } from '../parsers/usenetSearcher.js';
+import { UsenetSearcher, resolveMovieFallbackCategories } from '../parsers/usenetSearcher.js';
 import { withBuffer, flushBuffer, withSubBuffer, slog, type LogEntry } from '../parsers/searchLogger.js';
 import { trackQuery } from '../statsTracker.js';
 import { resolveExternalId } from '../idResolver.js';
@@ -559,6 +559,55 @@ export async function indexManagerSearch(ctx: SearchContext): Promise<any[]> {
         const fallbackResults = await Promise.all(fallbackPromises);
         for (const r of fallbackResults) accumulate(r.indexerName, r.lines);
         results = fallbackResults.flatMap(r => r.result);
+      }
+    }
+
+    // Movie category fallback: text movie searches are restricted to category 2000
+    // (Movies). Indexers often file PPV / sporting events under
+    // TV (5000/5060) or Other (7000), so the restricted query misses them. When the
+    // Movies-only pass returned zero results, retry once per text-capable indexer across
+    // the configured categories (default 2000,5000,7000). Adult (6xxx) is never requested. Downstream
+    // isTextSearchMatch (title + year) still filters the wider result set. UTS only;
+    // ID-based methods are unaffected.
+    if (
+      results.length === 0
+      && type === 'movie'
+      && config.searchConfig?.movieCategoryFallback !== false
+    ) {
+      const retryIndexers = effectiveIndexers.filter(i => !timedOutIndexers.has(i.name) && isTextCapable(i));
+      if (retryIndexers.length === 0 && enabledIndexers.length > 0) {
+        slog(`⚠️  No text-method indexers, skipping movie category fallback`);
+      }
+      if (retryIndexers.length > 0) {
+        slog(`🎞️  Movie category fallback: no Movies-category results, retrying across Movies, TV and Other categories`);
+        const categoryPromises = retryIndexers.map(async (indexer) => {
+          const { result, lines } = await withBuffer(async (): Promise<any[]> => {
+            return await withSubBuffer(`Movie category fallback: "${title}"`, async () => {
+              const startTime = Date.now();
+              const searcher = new UsenetSearcher(applySearchTimeoutOverride(indexer));
+              try {
+                const fbResults = await searcher.searchMovie(
+                  imdbId, title, year, country, undefined, 'text', additionalTitles, titleYear,
+                  resolveMovieFallbackCategories(config.searchConfig?.movieFallbackCategories)
+                );
+                if (searcher.timedOut) timedOutIndexers.add(indexer.name);
+                const responseTime = Date.now() - startTime;
+                trackQuery(indexer.name, true, responseTime, fbResults.length);
+                return fbResults.map(r => ({ ...r, indexerName: indexer.name }));
+              } catch (error) {
+                if (searcher.timedOut) timedOutIndexers.add(indexer.name);
+                const responseTime = Date.now() - startTime;
+                trackQuery(indexer.name, false, responseTime, 0, error instanceof Error ? error.message : 'Unknown error');
+                slog(`❌ Error in movie category fallback for ${indexer.name} ("${title}"): ${error instanceof Error ? error.message : 'Unknown error'}`);
+                return [];
+              }
+            });
+          });
+          return { result, lines, indexerName: indexer.name };
+        });
+        const categoryResults = await Promise.all(categoryPromises);
+        for (const r of categoryResults) accumulate(r.indexerName, r.lines);
+        results = categoryResults.flatMap(r => r.result);
       }
     }
 

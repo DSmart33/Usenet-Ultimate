@@ -135,6 +135,8 @@ export interface SearchConfig {
   junkFilter?: boolean;  // Strip bare archive parts and NZB containers from search results (default true)
   displayLibraryInResults?: boolean;  // Mark search results that exist in the WebDAV library with the 📚 icon (default true)
   cacheEmptyResults?: boolean;  // Cache search responses that returned zero results (default true)
+  movieCategoryFallback?: boolean;  // Movie text-search: when the Movies-category (2000) query returns zero results, retry once across Movies, TV and Other (see movieFallbackCategories; never Adult), so PPV/sporting events that indexers file under TV or Other are found. The title/year filter still applies. UTS only. (default true)
+  movieFallbackCategories?: string;  // Comma-separated Newznab category IDs used by the movie category fallback (default "2000,5000,7000"). Adult (6xxx) IDs are always ignored.
   absoluteEpisodeFallback?: boolean;  // Series text-search: retry with absolute episode numbering (Title E31) when the SxxExx query returns zero results. UTS only. (default true)
   parallelAlternateTitleSearch?: boolean;  // Run primary + alt-title searches in parallel from the start instead of using alts only as a zero-result fallback. UTS only. (default false)
   tvdbPreferEnglishTitle?: boolean;  // When TVDB's canonical title is non-English, substitute the English translation for indexer text search (default true)
